@@ -4,13 +4,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using CLISimplified.Classes;
 
 namespace CLISimplified
 {
     
    public class ConvenienceCommands
     {
-      
+     Helper helper=new Helper();
         public void ClearConsole(Editor ConsoleOutput)
         {
             ConsoleOutput.Text = "";
@@ -23,29 +24,47 @@ namespace CLISimplified
         }
       public void Help(Editor editor)
         {
-            ConsoleOutput("...Available commands:",editor);
-            ConsoleOutput("...goto [path]   - Change directory",editor);
-            ConsoleOutput("...ls            - List files and folders", editor);
-            ConsoleOutput("...createfolder [name]  - Create a new folder", editor);
-            //  Output("rename old new- Rename a file or folder");
-            ConsoleOutput("...delete [name] - Delete a file or folder", editor);
-            //  Output("pwd           - Show current directory");
-            ConsoleOutput("...clear         - Clear the console output", editor);
-            ConsoleOutput("help          - Show this help message", editor);
-            ConsoleOutput("...exit          - Close the application", editor);
+            helper.Output("Available commands:\n" +
+                 "  goto [path]            - Change directory\n" +
+                 "  ls                     - List files and folders\n" +
+                 "  createfolder [name]    - Create a new folder\n" +
+                 "  delete [name]          - Delete a file or folder\n" +
+                 "  clear                  - Clear the console output\n" +
+                 "  help                   - Show this help message\n" +
+                 "  exit                   - Close the application\n" +
+                 "  copypath               - Copies the current path\n" +
+                 "  showpath               - Shows the current path",
+                 "...", editor);
         }
 
-        private void ConsoleOutput(string text, Editor? editorput = null)
-        {
-            if (editorput == null) return;
-            editorput.Text += text + Environment.NewLine;
-            editorput.CursorPosition = editorput.Text.Length;
-        }
+     
 
         public void copyCurrentDir(string currentPath,Editor editor)
         {
             Clipboard.SetTextAsync($"{currentPath}");
-            ConsoleOutput("Current Directory copied",editor);
+            helper.Output("Current Directory copied", "...", editor);
+        }
+
+        public void showDir(string currentPath,Editor editor)
+        {
+            helper.Output($"{currentPath}", "...", editor);
+        }
+
+        public void ShowHistory(List<string> commandHistory, Editor editor)
+        {
+            if (commandHistory == null || !commandHistory.Any())
+            {
+                helper.Output("No command history yet.", "...", editor);
+                return;
+            }
+
+            StringBuilder sb = new StringBuilder("Command History:\n");
+            for (int i = 0; i < commandHistory.Count; i++)
+            {
+                sb.AppendLine($"  {i + 1}: {commandHistory[i]}");
+            }
+
+            helper.Output(sb.ToString().TrimEnd(), "...", editor);
         }
     }
 }
