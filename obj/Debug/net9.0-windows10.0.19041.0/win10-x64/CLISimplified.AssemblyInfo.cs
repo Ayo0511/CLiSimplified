@@ -18,7 +18,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("CLISimplified")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0+0873d2b4915ffb9eeafdad008264bb296c7ec758")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0+a2cf5420d4321531b0ff4fcd3061771baa7a0633")]
 [assembly: System.Reflection.AssemblyProductAttribute("CLISimplified")]
 [assembly: System.Reflection.AssemblyTitleAttribute("CLISimplified")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

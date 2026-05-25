@@ -9,9 +9,10 @@ namespace CLISimplified.Classes
 {
     public class Helper
     {
+      
         private readonly SemaphoreSlim _typewriterLock = new SemaphoreSlim(1, 1);
 
-        public async void Output(string title, string message, Editor? ConsoleOutput=null)
+        public async Task Output(string title, string message, int ScrollSpeed, Editor? ConsoleOutput = null)
         {
             if (ConsoleOutput == null) return;
 
@@ -38,6 +39,7 @@ namespace CLISimplified.Classes
                     {
                         ConsoleOutput.Text += c;
 
+
                         // Keep the cursor/scroll snapped to the bottom
                         if (ConsoleOutput.Text.Length > 0)
                         {
@@ -47,7 +49,9 @@ namespace CLISimplified.Classes
 
                     // 4. Typing speed controller (10 milliseconds per character)
                     // Lower = Faster typing speed | Higher = Slower text generation
-                    await Task.Delay(10);
+                    await Task.Delay(ScrollSpeed);
+
+
                 }
             }
             catch (Exception ex)

@@ -4,26 +4,39 @@ namespace CLISimplified
 {
     public class FileFolderOperations
     {
-        public void CreateFolder(string command, Editor Output, string currentPath)
-        {
-            string[] parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
 
-            if (parts.Length < 2)
+
+        public void CreateFolder(string command, Editor output, string currentPath)
+        {
+            string folderName = command.Trim();
+
+            // Remove "new" prefix if present
+            if (folderName.StartsWith("new ", StringComparison.OrdinalIgnoreCase))
+                folderName = folderName[4..].Trim();
+
+            if (string.IsNullOrWhiteSpace(folderName))
             {
-                ConsoleOutput("❌ Error: No folder name provided.", Output);
+                ConsoleOutput("❌ Error: No folder name provided.", output);
                 return;
             }
-            string folderName = parts[1];
-            string newFolderPath = Path.Combine(currentPath, folderName);
-            if (!Directory.Exists(newFolderPath))
+
+            // Validate folder name
+            if (folderName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
-                Directory.CreateDirectory(newFolderPath);
-                ConsoleOutput($"✅ Success: Folder '{folderName}' created.", Output);
+                ConsoleOutput("❌ Error: Invalid folder name.", output);
+                return;
             }
-            else
+
+            string path = Path.Combine(currentPath, folderName);
+
+            if (Directory.Exists(path))
             {
-                ConsoleOutput("⚠️ Warning: Folder already exists!", Output);
+                ConsoleOutput("⚠️ Warning: Folder already exists!", output);
+                return;
             }
+
+            Directory.CreateDirectory(path);
+            ConsoleOutput($"✅ Success: Folder '{folderName}' created.", output);
         }
 
         public void DeleteFolder(string command, string currentPath, Editor editor)
@@ -74,10 +87,10 @@ namespace CLISimplified
             {
                 // Single pass — dirs then files, same flush logic
                 var entries = Directory.EnumerateDirectories(currentPath)
-                                       .Select(d => (label: $"  📁 [DIR]  {Path.GetFileName(d).ToUpper()}", isDir: true))
+                                       .Select(d => (label: $" 📁 📂 [DIR]  {Path.GetFileName(d).ToUpper()}", isDir: true))
                                        .Concat(
                                            Directory.EnumerateFiles(currentPath)
-                                                    .Select(f => (label: $"  📄 [FILE] {Path.GetFileName(f)}", isDir: false))
+                                                    .Select(f => (label: $" 📄 [FILE] {Path.GetFileName(f)}", isDir: false))
                                        );
 
                 await Task.Run(async () =>
@@ -143,6 +156,7 @@ namespace CLISimplified
             }
             catch (Exception ex) { ConsoleOutput($"❌ Search failed: {ex.Message}", Output); }
         }
+
 
         public void RenameItem(string command, string currentPath, Editor Output)
         {
@@ -249,6 +263,60 @@ namespace CLISimplified
         }
 
 
+
+
+
+        // Safe Global Search: Searches current folder and ALL subfolders
+        // Added CancellationToken to stop the search midway
+        public async Task GlobalSearch(string query, string currentPath, Editor Output, CancellationToken token)
+        {
+            StringBuilder sb = new StringBuilder();
+            int matchCount = 0;
+            //consoleOutput.Text += $"[GLOBAL SEARCH] Searching for '{args}'...\n";
+         //   consoleOutput.Text += "----------------------------------------\n";
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    var options = new EnumerationOptions
+                    {
+                        IgnoreInaccessible = true,
+                        RecurseSubdirectories = true,
+                        AttributesToSkip = FileAttributes.System
+                    };
+
+                    foreach (var file in Directory.EnumerateFiles(currentPath, $"*{query}*", options))
+                    {
+                        // CHECK FOR CANCELLATION
+                        if (token.IsCancellationRequested) return;
+
+                        matchCount++;
+                        string relativePath = file.Replace(currentPath, "");
+                        sb.AppendLine($"  🔍 FOUND: ...{relativePath}");
+
+                        if (matchCount % 30 == 0)
+                        {
+                            string partial = sb.ToString();
+                            sb.Clear();
+                            MainThread.BeginInvokeOnMainThread(() => Output.Text += partial);
+                        }
+                    }
+                }, token);
+
+                if (token.IsCancellationRequested) return;
+
+                sb.AppendLine("________________________________________________");
+                sb.AppendLine(matchCount > 0 ? $" ✅ Search complete. Found {matchCount} matches." : $" ⚠️ No files matching '{query}' were found.");
+
+                MainThread.BeginInvokeOnMainThread(() => {
+                    Output.Text += sb.ToString();
+                    Output.CursorPosition = Output.Text.Length;
+                });
+            }
+            catch (OperationCanceledException) { /* Do nothing, we expected this */ }
+            catch (Exception ex) { MainThread.BeginInvokeOnMainThread(() => Output.Text += $"  ❌ Search Error: {ex.Message}\n"); }
+        }
 
 
 
