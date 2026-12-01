@@ -2,216 +2,201 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="CLISimplified.Pages.CLiInterface"
-             Title="Command Line Interface"
+             Title="File Assistant"
+             Shell.NavBarIsVisible="False"
              BackgroundColor="#1E1E1E">
 
-    <Grid RowDefinitions="Auto, *, Auto" Padding="20" RowSpacing="15">
+    <ContentPage.Resources>
+        <Color x:Key="Surface">#1E1E1E</Color>
+        <Color x:Key="Sidebar">#191919</Color>
+        <Color x:Key="Line">#2B2B2B</Color>
+        <Color x:Key="Text">#D4D4D4</Color>
+        <Color x:Key="Muted">#8B8B8B</Color>
+        <Color x:Key="Faint">#5F5F5F</Color>
+        <Color x:Key="Accent">#4A88F7</Color>
 
-        <Border Grid.Row="0" StrokeThickness="1" Stroke="#333333" BackgroundColor="#252526" Padding="12,8">
-            <Border.StrokeShape>
-                <RoundRectangle CornerRadius="6"/>
-            </Border.StrokeShape>
-            <Grid ColumnDefinitions=" *, Auto">
-                <HorizontalStackLayout Grid.Column="0" Spacing="4" VerticalOptions="Center" Margin="12,0,0,0">
-                    <Label Text="C:" FontSize="12" TextColor="#9CDCFE" FontFamily="monospace"/>
-                    <Label Text="\" FontSize="12" TextColor="#555555" FontFamily="monospace"/>
-                    <Label Text="Users" FontSize="12" TextColor="#9CDCFE" FontFamily="monospace"/>
-                    <Label Text="\" FontSize="12" TextColor="#555555" FontFamily="monospace"/>
-                    <Label Text="Assistant" FontSize="12" TextColor="#9CDCFE" FontFamily="monospace"/>
-                    <Label Text="\" FontSize="12" TextColor="#555555" FontFamily="monospace"/>
-                    <Label x:Name="pastEntries" Text="Documents" FontSize="12" TextColor="#4EC9B0" FontFamily="monospace" FontAttributes="Bold"/>
-                </HorizontalStackLayout>
-                
-                <Label Grid.Column="1" 
-                       Text="MAUI File Assistant v1.0" 
-                       FontSize="11" 
-                       TextColor="#555555" 
-                       VerticalOptions="Center"/>
-            </Grid>
-        </Border>
+        <Style x:Key="SectionTitle" TargetType="Label">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextColor" Value="{StaticResource Faint}"/>
+            <Setter Property="CharacterSpacing" Value="1.2"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="StatName" TargetType="Label">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextColor" Value="{StaticResource Muted}"/>
+        </Style>
+        <Style x:Key="StatValue" TargetType="Label">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextColor" Value="{StaticResource Text}"/>
+        </Style>
+        <Style x:Key="FlatButton" TargetType="Button">
+            <Setter Property="BackgroundColor" Value="Transparent"/>
+            <Setter Property="TextColor" Value="{StaticResource Muted}"/>
+            <Setter Property="BorderColor" Value="#3A3A3A"/>
+            <Setter Property="BorderWidth" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="HeightRequest" Value="32"/>
+            <Setter Property="MinimumHeightRequest" Value="32"/>
+        </Style>
+        <Style x:Key="Thin" TargetType="ProgressBar">
+            <Setter Property="ProgressColor" Value="{StaticResource Muted}"/>
+            <Setter Property="BackgroundColor" Value="{StaticResource Line}"/>
+            <Setter Property="HeightRequest" Value="3"/>
+        </Style>
+    </ContentPage.Resources>
 
-        <Grid Grid.Row="1" 
-              ColumnDefinitions="280, *" 
-              ColumnSpacing="15">
+    <Grid ColumnDefinitions="260, 1, *">
 
-            <Border Grid.Column="0" 
-                    StrokeThickness="1" 
-                    Stroke="#2D2D2D" 
-                    BackgroundColor="#1A1A1A" 
-                    Padding="15">
-                <Border.StrokeShape>
-                    <RoundRectangle CornerRadius="8"/>
-                </Border.StrokeShape>
-                <VerticalStackLayout Spacing="15">
+        <!-- SIDEBAR -->
+        <ScrollView Grid.Column="0" BackgroundColor="{StaticResource Sidebar}">
+            <VerticalStackLayout Padding="20,24" Spacing="28">
 
-                    <VerticalStackLayout Spacing="6">
-                        <Label Text="STATUS" FontSize="11" FontAttributes="Bold" TextColor="#7A7A7A" CharacterSpacing="1"/>
-                        <Border BackgroundColor="#1B3327" StrokeThickness="1" Stroke="#1A4D38" Padding="6,3" HorizontalOptions="Start">
-                            <Border.StrokeShape>
-                                <RoundRectangle CornerRadius="100"/>
-                            </Border.StrokeShape>
-                            <HorizontalStackLayout Spacing="5" VerticalOptions="Center">
-                                <Ellipse WidthRequest="6" HeightRequest="6" Fill="#4EC9B0" VerticalOptions="Center"/>
-                                <Label Text="System ready" FontSize="12" TextColor="#4EC9B0" FontFamily="monospace"/>
-                            </HorizontalStackLayout>
-                        </Border>
-                    </VerticalStackLayout>
+                <VerticalStackLayout Spacing="2" Padding="10,0">
+                    <Label Text="File Assistant" FontSize="15" FontAttributes="Bold" TextColor="{StaticResource Text}"/>
+                    <Label x:Name="StatusLabel" Text="Ready" FontSize="12" TextColor="{StaticResource Muted}"/>
+                </VerticalStackLayout>
 
-                    <BoxView HeightRequest="1" 
-                             Color="#2D2D2D"/>
+                <VerticalStackLayout>
+                    <Label Text="ACTIONS" Style="{StaticResource SectionTitle}" Margin="10,0,0,4"/>
+                    <!-- Rows are built from the command list in code -->
+                    <VerticalStackLayout x:Name="QuickActions"/>
+                </VerticalStackLayout>
 
-                    <VerticalStackLayout Spacing="6">
-                        <Label Text="CURRENT DIRECTORY" FontSize="11" FontAttributes="Bold" TextColor="#7A7A7A" CharacterSpacing="1"/>
-                        <Grid ColumnDefinitions="*, Auto">
-                            <Label Grid.Column="0" Text="Itehms" FontSize="12" TextColor="#7A7A7A" FontFamily="monospace"/>
-                            <Label Grid.Column="1" x:Name="SidebarFolderCount" Text="--890" FontSize="12" TextColor="#D4D4D4" FontFamily="monospace"/>
-                        </Grid>
-                        <Grid ColumnDefinitions="*, Auto">
-                            <Label Grid.Column="0" Text="Size" FontSize="12" TextColor="#7A7A7A" FontFamily="monospace"/>
-                            <Label Grid.Column="1" x:Name="SidebarFolderSize" Text="--" FontSize="12" TextColor="#D4D4D4" FontFamily="monospace"/>
-                        </Grid>
-                        <ProgressBar x:Name="DirectoryBar" Progress="0" ProgressColor="#4EC9B0" BackgroundColor="#2D2D2D" HeightRequest="4"/>
-                    </VerticalStackLayout>
-
-                    <BoxView HeightRequest="1" Color="#2D2D2D"/>
-
-                    <VerticalStackLayout Spacing="6">
-                        <Label Text="RESOURCES" FontSize="11" FontAttributes="Bold" TextColor="#7A7A7A" CharacterSpacing="1"/>
-                        <Grid ColumnDefinitions="*, Auto">
-                            <Label Grid.Column="0" Text="Storage" FontSize="12" TextColor="#7A7A7A" FontFamily="monospace"/>
-                            <Label Grid.Column="1" x:Name="SidebarStorage" Text="--" FontSize="10" TextColor="#9CDCFE" FontFamily="monospace"/>
-                        </Grid>
-                        <ProgressBar x:Name="StorageBar" Progress="0" ProgressColor="#9CDCFE" BackgroundColor="#2D2D2D" HeightRequest="4"/>
-                        <Grid ColumnDefinitions="*, Auto" Margin="0,4,0,0">
-                            <Label Grid.Column="0" Text="CPU Usage" FontSize="12" TextColor="#7A7A7A" FontFamily="monospace"/>
-                            <Label Grid.Column="1" x:Name="SidebarCpu" Text="-CPU-" FontSize="12" TextColor="#9CDCFE" FontFamily="monospace"/>
-                        </Grid>
-                        <ProgressBar x:Name="CpuBar" Progress="0" ProgressColor="#9CDCFE" BackgroundColor="#2D2D2D" HeightRequest="4"/>
-                    </VerticalStackLayout>
-
-                    <BoxView HeightRequest="1" Color="#2D2D2D"/>
-
-
-                    <VerticalStackLayout x:Name="commands" Spacing="6">
-                        <Label Text="QUICK COMMANDS" 
-                               FontSize="11" 
-                               FontAttributes="Bold" 
-                               TextColor="#7A7A7A"
-                               CharacterSpacing="1"/>
-
-                        <CollectionView x:Name="CommandsCollectionView"
-                                        ItemsSource="{Binding Commands}" 
-                                        HeightRequest="200" 
-                                        SelectionChanged="CollectionView_SelectionChanged" 
-                                        SelectionMode="Single">
-
-                            <CollectionView.ItemsLayout>
-                                <LinearItemsLayout Orientation="Vertical" ItemSpacing="2" />
-                            </CollectionView.ItemsLayout>
-
-                            <CollectionView.ItemTemplate>
-                                <DataTemplate>
-                                    <Border BackgroundColor="#252526" StrokeThickness="1" Stroke="#333333" Padding="8,5">
-                                        <Border.StrokeShape>
-                                            <RoundRectangle CornerRadius="4"/>
-                                        </Border.StrokeShape>
-                                        <Label Text="{Binding .}" FontSize="11" TextColor="#9CDCFE" FontFamily="monospace"/>
-                                    </Border>
-                                </DataTemplate>
-                            </CollectionView.ItemTemplate>
-                        </CollectionView>
-                        <Slider x:Name="ScrollSpeedSlider"
-        Minimum="1"
-        Maximum="25"
-        Value="1"
-        ValueChanged="ScrollSpeedSlider_ValueChanged"/>
+                <VerticalStackLayout>
+                    <Label Text="UNDO" Style="{StaticResource SectionTitle}" Margin="10,0,0,4"/>
+                    <VerticalStackLayout x:Name="UndoRow" Padding="10,7" Spacing="2">
+                        <VerticalStackLayout.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnUndoTapped"/>
+                            <PointerGestureRecognizer PointerEntered="OnUndoPointerEntered" PointerExited="OnUndoPointerExited"/>
+                        </VerticalStackLayout.GestureRecognizers>
+                        <Label x:Name="UndoLabel" Text="Undo last change" FontSize="14" TextColor="{StaticResource Faint}"/>
+                        <Label x:Name="UndoDescription" Text="Nothing to undo yet." FontSize="12" TextColor="{StaticResource Faint}" LineBreakMode="WordWrap"/>
                     </VerticalStackLayout>
                 </VerticalStackLayout>
 
-            </Border>
-            
-            
-
-            <Border x:Name="ConsoleBorder" 
-                      Grid.Column="1" 
-                      StrokeThickness="1" 
-                      Stroke="#2D2D2D" 
-                      BackgroundColor="#1A1A1A" 
-                      Padding="15,10">
-                <Border.StrokeShape>
-                    <RoundRectangle CornerRadius="8"/>
-                </Border.StrokeShape>
-
-                <Grid RowDefinitions="Auto, Auto, *">
-
-                    <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="0,0,0,8">
-                        <Label Grid.Column="0" Text="OUTPUT" FontSize="11" FontAttributes="Bold" TextColor="#555555" CharacterSpacing="1" VerticalOptions="Center"/>
-                        <Border Grid.Column="1" BackgroundColor="#0D2B22" StrokeThickness="1" Stroke="#1A4D38" Padding="5,2">
-                            <Border.StrokeShape>
-                                <RoundRectangle CornerRadius="4"/>
-                            </Border.StrokeShape>
-                            <Label Text="● live" FontSize="10" TextColor="#4EC9B0"/>
-                        </Border>
+                <VerticalStackLayout Spacing="8" Padding="10,0">
+                    <Label Text="THIS FOLDER" Style="{StaticResource SectionTitle}"/>
+                    <Grid ColumnDefinitions="*, Auto">
+                        <Label Text="Items" Style="{StaticResource StatName}"/>
+                        <Label Grid.Column="1" x:Name="SidebarFolderCount" Text="-" Style="{StaticResource StatValue}"/>
                     </Grid>
-
-                    <BoxView Grid.Row="1" 
-                             HeightRequest="1" 
-                             Color="#2A2A2A" 
-                             Margin="0,0,0,8"/>
-
-
-        <Editor Grid.Row="2"
-                x:Name="ConsoleOutput" 
-                IsReadOnly="True" 
-                FontSize="14" 
-
-                FontFamily="monospace" 
-                Placeholder="Results will appear here..." 
-                PlaceholderColor="#555555" 
-                BackgroundColor="Transparent" 
-                TextColor="CadetBlue" 
-                AutoSize="TextChanges" 
-                HorizontalOptions="Fill" 
-                VerticalOptions="Fill" 
-                Keyboard="Plain"                           
-                WidthRequest="{Binding Source={x:Reference ConsoleBorder}, Path=Width}"/>
-                </Grid>
-            </Border>
-
-        </Grid>
-
-        <VerticalStackLayout Grid.Row="2" Spacing="8">
-            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="12">
-
-                <Border Grid.Column="0" StrokeThickness="1" Stroke="#444444" BackgroundColor="#2D2D2D">
-                    <Border.StrokeShape>
-                        <RoundRectangle CornerRadius="6"/>
-                    </Border.StrokeShape>
-                    <Grid ColumnDefinitions="Auto, *">
-                        <Label Grid.Column="0" Text="$" TextColor="#9CDCFE" FontAttributes="Bold" FontSize="16" Margin="12,0,0,0" VerticalOptions="Center"/>
-                        <Entry 
-                            Grid.Column="1" 
-                            x:Name="CommandEntry" 
-                            Placeholder="Type a command (list, open, new, back)..."  
-                            IsSpellCheckEnabled="False"
-                            IsTextPredictionEnabled="False" 
-                            PlaceholderColor="#7A7A7A" 
-                            Completed="OnCommandEntered" 
-                            VerticalOptions="Center" FontSize="14" 
-                            FontFamily="monospace" 
-                            Margin="8,0,12,0" 
-                            TextColor="White"/>
+                    <Grid ColumnDefinitions="*, Auto">
+                        <Label Text="Size of files" Style="{StaticResource StatName}"/>
+                        <Label Grid.Column="1" x:Name="SidebarFolderSize" Text="-" Style="{StaticResource StatValue}"/>
                     </Grid>
-                </Border>
+                </VerticalStackLayout>
 
-                <Button Grid.Column="1" Text="Run" Clicked="OnCommandEntered" CornerRadius="6" BackgroundColor="#512BD4" TextColor="White" FontAttributes="Bold" WidthRequest="90"/>
+                <VerticalStackLayout Spacing="8" Padding="10,0">
+                    <Label Text="COMPUTER" Style="{StaticResource SectionTitle}"/>
+                    <Grid ColumnDefinitions="*, Auto">
+                        <Label Text="Disk space" Style="{StaticResource StatName}"/>
+                        <Label Grid.Column="1" x:Name="SidebarStorage" Text="-" Style="{StaticResource StatValue}"/>
+                    </Grid>
+                    <ProgressBar x:Name="StorageBar" Style="{StaticResource Thin}"/>
+                    <Grid ColumnDefinitions="*, Auto" Margin="0,6,0,0">
+                        <Label Text="How busy it is" Style="{StaticResource StatName}"/>
+                        <Label Grid.Column="1" x:Name="SidebarCpu" Text="-" Style="{StaticResource StatValue}"/>
+                    </Grid>
+                    <ProgressBar x:Name="CpuBar" Style="{StaticResource Thin}"/>
+                </VerticalStackLayout>
+
+                <VerticalStackLayout Spacing="10" Padding="10,0">
+                    <Label Text="SETTINGS" Style="{StaticResource SectionTitle}"/>
+                    <Grid ColumnDefinitions="*, 110" ColumnSpacing="8">
+                        <Label Text="Text speed" Style="{StaticResource StatName}" VerticalOptions="Center"/>
+                        <Picker Grid.Column="1" x:Name="SpeedPicker" SelectedIndexChanged="OnSpeedChanged"
+                                TextColor="{StaticResource Text}" BackgroundColor="#232323" FontSize="13">
+                            <Picker.ItemsSource>
+                                <x:Array Type="{x:Type x:String}">
+                                    <x:String>Instant</x:String>
+                                    <x:String>Fast</x:String>
+                                    <x:String>Normal</x:String>
+                                    <x:String>Slow</x:String>
+                                </x:Array>
+                            </Picker.ItemsSource>
+                        </Picker>
+                    </Grid>
+                    <Grid ColumnDefinitions="Auto, *" ColumnSpacing="4">
+                        <CheckBox x:Name="LearnSwitch" CheckedChanged="OnLearnToggled" Color="{StaticResource Accent}" VerticalOptions="Start" Margin="-8,-6,0,0"/>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                            <Label Text="Show the real command" Style="{StaticResource StatName}"/>
+                            <Label Text="See how each action is typed in PowerShell." FontSize="11" TextColor="{StaticResource Faint}" LineBreakMode="WordWrap"/>
+                        </VerticalStackLayout>
+                    </Grid>
+                </VerticalStackLayout>
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <BoxView Grid.Column="1" Color="{StaticResource Line}"/>
+
+        <!-- MAIN AREA -->
+        <Grid Grid.Column="2" RowDefinitions="Auto, 1, *, 1, Auto">
+
+            <!-- Where am I -->
+            <Grid Grid.Row="0" ColumnDefinitions="*, Auto" ColumnSpacing="8" Padding="28,20,28,16">
+                <VerticalStackLayout Spacing="6">
+                    <Label x:Name="FolderTitle" FontSize="22" FontAttributes="Bold" TextColor="{StaticResource Text}"/>
+                    <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+                        <HorizontalStackLayout x:Name="Breadcrumb" Spacing="6"/>
+                    </ScrollView>
+                </VerticalStackLayout>
+                <HorizontalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Start">
+                    <Button x:Name="StopButton" Text="Stop" IsVisible="False" Clicked="OnStopClicked"
+                            Style="{StaticResource FlatButton}" TextColor="#E07070" BorderColor="#5A3030"
+                            ToolTipProperties.Text="Stop the search or command that's running"/>
+                    <Button Text="Clear" Clicked="OnClearClicked" Style="{StaticResource FlatButton}"
+                            ToolTipProperties.Text="Clear the results"/>
+                </HorizontalStackLayout>
             </Grid>
 
-            <HorizontalStackLayout HorizontalOptions="Center" Spacing="4">
-                <Label Text="Tip:" FontSize="12" TextColor="#7A7A7A"/>
-                <Label Text="type 'list' or 'help' to begin" FontSize="12" FontAttributes="Italic" TextColor="#9CDCFE"/>
-            </HorizontalStackLayout>
-        </VerticalStackLayout>
+            <BoxView Grid.Row="1" Color="{StaticResource Line}"/>
 
+            <!-- Results -->
+            <!-- Coloured output blocks are added here by OutputConsole -->
+            <ScrollView Grid.Row="2" x:Name="ConsoleScroll">
+                <VerticalStackLayout x:Name="ConsoleLines" Padding="28,16"/>
+            </ScrollView>
+
+            <BoxView Grid.Row="3" Color="{StaticResource Line}"/>
+
+            <!-- Input -->
+            <VerticalStackLayout Grid.Row="4" Padding="28,16,28,14" Spacing="10">
+                <Grid ColumnDefinitions="*, Auto" ColumnSpacing="10">
+                    <Border StrokeThickness="1" Stroke="#3A3A3A" BackgroundColor="#232323" Padding="12,0">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="4"/>
+                        </Border.StrokeShape>
+                        <Entry x:Name="CommandEntry"
+                               AutomationId="CommandEntry"
+                               Placeholder="Type what you want to do, for example: list"
+                               IsSpellCheckEnabled="False"
+                               IsTextPredictionEnabled="False"
+                               PlaceholderColor="{StaticResource Faint}"
+                               Completed="OnCommandEntered"
+                               TextChanged="OnCommandTextChanged"
+                               VerticalOptions="Center"
+                               FontSize="15"
+                               FontFamily="Consolas"
+                               TextColor="White"/>
+                    </Border>
+                    <Button Grid.Column="1" Text="Run" Clicked="OnCommandEntered" CornerRadius="4"
+                            BackgroundColor="{StaticResource Accent}" TextColor="White" FontSize="14"
+                            Padding="24,0" HeightRequest="42"/>
+                </Grid>
+
+                <!-- What to type next, shown after choosing an action that needs a name -->
+                <Label x:Name="HintLabel" IsVisible="False" FontSize="13" TextColor="#4EC9B0" LineBreakMode="WordWrap"/>
+
+                <!-- Suggestions -->
+                <ScrollView x:Name="SuggestionsScroll" Orientation="Horizontal" HeightRequest="30" HorizontalScrollBarVisibility="Never">
+                    <HorizontalStackLayout x:Name="SuggestionsBar" Spacing="6"/>
+                </ScrollView>
+
+                <Label FontSize="12" TextColor="{StaticResource Faint}"
+                       Text="Up / Down: earlier commands      Tab: finish a name      help: everything I can do"/>
+            </VerticalStackLayout>
+        </Grid>
     </Grid>
 </ContentPage>

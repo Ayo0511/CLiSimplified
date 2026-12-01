@@ -1,279 +1,263 @@
-﻿using System.Text;
+﻿using CLISimplified.Classes;
+using System.Text;
 
 namespace CLISimplified
 {
+    /// <summary>
+    /// File and folder actions. Output uses colour tags (see OutputConsole):
+    /// green for success, red for errors, amber for warnings, blue for folders, grey for details.
+    /// </summary>
     public class FileFolderOperations
     {
-
-
-        public void CreateFolder(string command, Editor output, string currentPath)
+        /// <summary>Creates a folder. Returns its full path, or null if it wasn't created.</summary>
+        public string? CreateFolder(string folderName, OutputConsole output, string currentPath)
         {
-            string folderName = command.Trim();
-
-            // Remove "new" prefix if present
-            if (folderName.StartsWith("new ", StringComparison.OrdinalIgnoreCase))
-                folderName = folderName[4..].Trim();
+            folderName = folderName.Trim();
 
             if (string.IsNullOrWhiteSpace(folderName))
             {
-                ConsoleOutput("❌ Error: No folder name provided.", output);
-                return;
+                output.WriteLines("<err>Please type a name for the new folder.</>");
+                return null;
             }
 
-            // Validate folder name
             if (folderName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             {
-                ConsoleOutput("❌ Error: Invalid folder name.", output);
-                return;
+                output.WriteLines("<err>Folder names can't contain these characters:</>  \\ / : * ? \" < > |");
+                return null;
             }
 
             string path = Path.Combine(currentPath, folderName);
 
-            if (Directory.Exists(path))
+            if (Directory.Exists(path) || File.Exists(path))
             {
-                ConsoleOutput("⚠️ Warning: Folder already exists!", output);
-                return;
+                output.WriteLines($"<warn>There's already something called '{folderName}' here.</>");
+                return null;
             }
 
             Directory.CreateDirectory(path);
-            ConsoleOutput($"✅ Success: Folder '{folderName}' created.", output);
+            output.WriteLines($"<ok>Created the folder</> <dir>{folderName}</>");
+            return path;
         }
 
-        public void DeleteFolder(string command, string currentPath, Editor editor)
+        /// <summary>
+        /// Resolves a name typed by the user to an item that sits directly inside currentPath.
+        /// Returns null for anything that would escape the folder (e.g. "..", "C:\Windows", "a\b").
+        /// </summary>
+        public static string? ResolveChild(string name, string currentPath)
         {
-            string[] parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name is "." or "..")
+                return null;
 
-            if (parts.Length < 2)
-            {
-                ConsoleOutput("❌ Error: No folder name provided.", editor);
-                return;
-            }
-            string folderName = parts[1];
-            string FolderPath = Path.Combine(currentPath, folderName);
-            if (Directory.Exists(FolderPath))
-            {
-                Directory.Delete(FolderPath, true);
-                ConsoleOutput($"🗑️ Deleted: {folderName}", editor);
-            }
-            else
-            {
-                ConsoleOutput("❌ Error: Folder does not exist!", editor);
-            }
+            string full = Path.GetFullPath(Path.Combine(currentPath, name));
+            string? parent = Path.GetDirectoryName(full);
+            return parent != null && string.Equals(
+                       Path.TrimEndingDirectorySeparator(parent),
+                       Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentPath)),
+                       StringComparison.OrdinalIgnoreCase)
+                ? full
+                : null;
         }
 
-
-
-        public async Task ListFiles(string currentPath, Editor output)
+        /// <summary>Moves a file or folder to the Recycle Bin. Caller must confirm with the user first.</summary>
+        public bool DeleteItem(string fullPath, OutputConsole output)
         {
-            int dirCount = 0;
-            int fileCount = 0;
-
-            // Pre-allocate — avoids repeated reallocs on large directories
-            var buffer = new StringBuilder(4096);
-            var flushBuffer = new List<string>(50);
-
-            async Task FlushToUI()
-            {
-                if (flushBuffer.Count == 0) return;
-
-                // Snapshot and clear before crossing to main thread
-                string chunk = string.Join(Environment.NewLine, flushBuffer) + Environment.NewLine;
-                flushBuffer.Clear();
-
-                await MainThread.InvokeOnMainThreadAsync(() => output.Text += chunk);
-            }
-
+            string name = Path.GetFileName(fullPath);
             try
             {
-                // Single pass — dirs then files, same flush logic
-                var entries = Directory.EnumerateDirectories(currentPath)
-                                       .Select(d => (label: $" 📁 📂 [DIR]  {Path.GetFileName(d).ToUpper()}", isDir: true))
-                                       .Concat(
-                                           Directory.EnumerateFiles(currentPath)
-                                                    .Select(f => (label: $" 📄 [FILE] {Path.GetFileName(f)}", isDir: false))
-                                       );
-
-                await Task.Run(async () =>
-                {
-                    foreach (var (label, isDir) in entries)
-                    {
-                        flushBuffer.Add(label);
-
-                        if (isDir) dirCount++;
-                        else fileCount++;
-
-                        if (flushBuffer.Count >= 50)
-                            await FlushToUI();
-                    }
-                });
-
-                // Final flush + summary
-                flushBuffer.Add("________________________________________________");
-                flushBuffer.Add($" TOTAL: {dirCount} folders, {fileCount} files");
-                await FlushToUI();
-
-                await MainThread.InvokeOnMainThreadAsync(() =>
-                    output.CursorPosition = output.Text.Length);
+                RecycleBin.Send(fullPath);
+                output.WriteLines($"<ok>Moved '{name}' to the Recycle Bin.</> <dim>You can undo this.</>");
+                return true;
             }
             catch (Exception ex)
             {
-                await MainThread.InvokeOnMainThreadAsync(() =>
-                    output.Text += $"  ❌ Error: {ex.Message}{Environment.NewLine}");
+                output.WriteLines($"<err>I couldn't delete '{name}'.</> {ex.Message}");
+                return false;
             }
         }
 
+        public async Task ListFiles(string currentPath, OutputConsole output)
+        {
+            int dirCount = 0;
+            int fileCount = 0;
+            var buffer = new List<string>(50);
 
+            void Flush(bool gapAfter = false)
+            {
+                if (buffer.Count == 0) return;
+                output.WriteLines(string.Join("\n", buffer), gapAfter);
+                buffer.Clear();
+            }
 
+            try
+            {
+                // Skips hidden/system files (desktop.ini etc.)
+                var options = new EnumerationOptions { IgnoreInaccessible = true };
+                var dir = new DirectoryInfo(currentPath);
 
-        public void MoveUp(string command, string path, Editor editor)
+                await Task.Run(() =>
+                {
+                    foreach (var folder in dir.EnumerateDirectories("*", options).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (dirCount == 0) buffer.Add("<b>Folders</>");
+                        buffer.Add($"  <dir>{folder.Name}</>");
+                        dirCount++;
+                        if (buffer.Count >= 50) Flush();
+                    }
+
+                    foreach (var file in dir.EnumerateFiles("*", options).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (fileCount == 0)
+                        {
+                            if (dirCount > 0) buffer.Add("");
+                            buffer.Add("<b>Files</>");
+                        }
+                        buffer.Add($"  {file.Name,-50} <dim>{Helper.FormatBytes(file.Length),10}</>");
+                        fileCount++;
+                        if (buffer.Count >= 50) Flush();
+                    }
+                });
+
+                buffer.Add("");
+                buffer.Add(dirCount + fileCount == 0
+                    ? "<dim>This folder is empty.</>"
+                    : $"{Plural(dirCount, "folder")} and {Plural(fileCount, "file")}. <dim>Type</> <cmd>open</> <dim>and a name to open one.</>");
+                Flush(gapAfter: true);
+            }
+            catch (Exception ex)
+            {
+                Flush();
+                output.WriteLines($"<err>I couldn't look inside this folder.</> {ex.Message}");
+            }
+        }
+
+        private static string Plural(int count, string word) => $"{count} {word}{(count == 1 ? "" : "s")}";
+
+        public void MoveUp(string path, OutputConsole output)
         {
             var parent = Directory.GetParent(path);
             if (parent is not null)
-            {
-                ConsoleOutput($"⬆️ Moved up to: {parent.Name}", editor);
-            }
+                output.WriteLines($"Moved up to <dir>{parent.Name}</>");
             else
-            {
-                ConsoleOutput("🛑 You are already at the root directory.", editor);
-            }
+                output.WriteLines("<warn>You're already at the top. There's no folder above this one.</>");
         }
-        public void SearchItems(string query, string currentPath, Editor Output)
+
+        /// <summary>Renames an item in currentPath. Returns true on success.</summary>
+        public bool RenameItem(string oldName, string newName, string currentPath, OutputConsole output)
         {
+            string? oldPath = ResolveChild(oldName, currentPath);
+            string? newPath = ResolveChild(newName, currentPath);
+            if (oldPath == null || newPath == null)
+            {
+                output.WriteLines("<err>Names can't contain these characters:</>  \\ / : * ? \" < > |");
+                return false;
+            }
+
+            bool onlyCaseChanges = string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase);
+
             try
             {
-                // Search top-level files and folders for the text
-                var results = Directory.GetFileSystemEntries(currentPath, $"*{query}*");
-
-                ConsoleOutput($"🔍 SEARCH RESULTS FOR '{query}':", Output);
-                if (results.Length == 0) ConsoleOutput("   (No matches found)", Output);
-
-                foreach (var path in results)
+                if (!onlyCaseChanges && (File.Exists(newPath) || Directory.Exists(newPath)))
                 {
-                    bool isDir = Directory.Exists(path);
-                    string icon = isDir ? "📁" : "📄";
-                    ConsoleOutput($"   ∟ {icon} {Path.GetFileName(path)}", Output);
+                    output.WriteLines($"<warn>There's already something called '{newName}' here.</>");
+                    return false;
                 }
-            }
-            catch (Exception ex) { ConsoleOutput($"❌ Search failed: {ex.Message}", Output); }
-        }
 
-
-        public void RenameItem(string command, string currentPath, Editor Output)
-        {
-            // Expected: rename "oldname" "newname"
-            // Simple split for now, but handling quotes is better for non-devs
-            string[] parts = command.Split(' ', 3);
-            if (parts.Length < 3)
-            {
-                ConsoleOutput("❌ Usage: rename [old_name] [new_name]", Output);
-                return;
-            }
-
-            string oldPath = Path.Combine(currentPath, parts[1]);
-            string newPath = Path.Combine(currentPath, parts[2]);
-
-            try
-            {
                 if (File.Exists(oldPath))
                 {
                     File.Move(oldPath, newPath);
-                    ConsoleOutput($"✅ File renamed to {parts[2]}", Output);
+                    output.WriteLines($"<ok>Renamed the file to</> {newName}");
+                    return true;
                 }
-                else if (Directory.Exists(oldPath))
+
+                if (Directory.Exists(oldPath))
                 {
                     Directory.Move(oldPath, newPath);
-                    ConsoleOutput($"✅ Folder renamed to {parts[2]}", Output);
+                    output.WriteLines($"<ok>Renamed the folder to</> <dir>{newName}</>");
+                    return true;
                 }
-                else
-                {
-                    ConsoleOutput("❌ Item not found.", Output);
-                }
+
+                output.WriteLines($"<err>There's nothing called '{oldName}' in this folder.</> <dim>Type</> <cmd>list</> <dim>to see what's here.</>");
+                return false;
             }
-            catch (Exception ex) { ConsoleOutput($"❌ Error: {ex.Message}", Output); }
+            catch (Exception ex)
+            {
+                output.WriteLines($"<err>I couldn't rename it.</> {ex.Message}");
+                return false;
+            }
         }
 
-
-        public async void OpenFile(string fileName, string currentPath, Editor Output)
+        public async Task OpenFile(string fileName, string currentPath, OutputConsole output)
         {
             string fullPath = Path.Combine(currentPath, fileName);
             if (File.Exists(fullPath))
             {
-                ConsoleOutput($"🚀 Opening {fileName}...", Output);
+                output.WriteLines($"Opening {Path.GetFileName(fullPath)} <dim>in its usual app...</>");
                 // MAUI built-in way to open files in default apps (Word, PDF reader, etc)
-                await Launcher.Default.OpenAsync(new OpenFileRequest
+                bool opened = await Launcher.Default.OpenAsync(new OpenFileRequest
                 {
                     File = new ReadOnlyFile(fullPath)
                 });
+                if (!opened) output.WriteLines("<err>None of your apps can open this kind of file.</>");
             }
             else
             {
-                ConsoleOutput("❌ File not found.", Output);
+                output.WriteLines("<err>File not found.</>");
             }
         }
 
-
-        public async Task FilterFiles(string extension, string currentPath, Editor Output)
+        public async Task FilterFiles(string extension, string currentPath, OutputConsole output)
         {
-            StringBuilder sb = new StringBuilder();
+            var lines = new List<string>();
             int matchCount = 0;
 
-            // Clean up the extension input (e.g., "pdf" or ".pdf")
-            string cleanExt = extension.StartsWith(".") ? extension : "." + extension;
+            // Accept "pdf", ".pdf" or "*.pdf"
+            string cleanExt = "." + extension.Trim().TrimStart('*').TrimStart('.');
 
             try
             {
                 await Task.Run(() =>
                 {
-                    // We use a search pattern like "*.pdf"
-                    foreach (var file in Directory.EnumerateFiles(currentPath, "*" + cleanExt))
+                    var options = new EnumerationOptions { IgnoreInaccessible = true };
+                    foreach (var file in Directory.EnumerateFiles(currentPath, "*" + cleanExt, options))
                     {
-                        sb.AppendLine($"  📄 [MATCH] {Path.GetFileName(file)}");
+                        lines.Add($"  {Path.GetFileName(file)}");
                         matchCount++;
 
-                        // Push to UI every 50 items for speed
-                        if (matchCount % 50 == 0)
+                        if (lines.Count >= 50)
                         {
-                            string partial = sb.ToString();
-                            sb.Clear();
-                            MainThread.BeginInvokeOnMainThread(() => Output.Text += partial);
+                            output.WriteLines(string.Join("\n", lines), gapAfter: false);
+                            lines.Clear();
                         }
                     }
                 });
 
-                if (matchCount == 0)
+                if (lines.Count > 0)
                 {
-                    sb.AppendLine($"  ⚠️ No files found ending in '{cleanExt}'");
+                    lines.Add("");
+                    output.WriteLines(string.Join("\n", lines), gapAfter: false);
                 }
-                else
-                {
-                    sb.AppendLine("________________________________________________");
-                    sb.AppendLine($" ✅ Found {matchCount} files matching '{cleanExt}'");
-                }
-
-                string final = sb.ToString();
-                MainThread.BeginInvokeOnMainThread(() => {
-                    Output.Text += final;
-                    Output.CursorPosition = Output.Text.Length;
-                });
+                output.WriteLines(matchCount == 0
+                    ? $"<warn>There are no '{cleanExt}' files in this folder.</>"
+                    : $"<ok>Found {Plural(matchCount, cleanExt + " file")}.</>");
             }
             catch (Exception ex)
             {
-                MainThread.BeginInvokeOnMainThread(() => Output.Text += $"  ❌ Filter failed: {ex.Message}\n");
+                output.WriteLines($"<err>I couldn't filter this folder.</> {ex.Message}");
             }
         }
 
-
-
-
-
-        // Safe Global Search: Searches current folder and ALL subfolders
-        // Added CancellationToken to stop the search midway
-        public async Task GlobalSearch(string query, string currentPath, Editor Output, CancellationToken token)
+        /// <summary>Searches the current folder and every folder inside it. Stops when the token is cancelled.</summary>
+        public async Task GlobalSearch(string query, string currentPath, OutputConsole output, CancellationToken token)
         {
-            StringBuilder sb = new StringBuilder();
+            var lines = new List<string>();
             int matchCount = 0;
-            //consoleOutput.Text += $"[GLOBAL SEARCH] Searching for '{args}'...\n";
-         //   consoleOutput.Text += "----------------------------------------\n";
+
+            void Flush()
+            {
+                if (lines.Count == 0) return;
+                output.WriteLines(string.Join("\n", lines), gapAfter: false);
+                lines.Clear();
+            }
 
             try
             {
@@ -283,51 +267,47 @@ namespace CLISimplified
                     {
                         IgnoreInaccessible = true,
                         RecurseSubdirectories = true,
-                        AttributesToSkip = FileAttributes.System
+                        AttributesToSkip = FileAttributes.System | FileAttributes.Hidden
                     };
 
-                    foreach (var file in Directory.EnumerateFiles(currentPath, $"*{query}*", options))
+                    foreach (var path in Directory.EnumerateFileSystemEntries(currentPath, $"*{query}*", options))
                     {
-                        // CHECK FOR CANCELLATION
                         if (token.IsCancellationRequested) return;
 
                         matchCount++;
-                        string relativePath = file.Replace(currentPath, "");
-                        sb.AppendLine($"  🔍 FOUND: ...{relativePath}");
+                        // Show where it is in grey, and the match itself in normal (or blue for folders).
+                        string relative = Path.GetRelativePath(currentPath, path);
+                        string? where = Path.GetDirectoryName(relative);
+                        string name = Path.GetFileName(relative);
+                        string prefix = string.IsNullOrEmpty(where) ? "" : $"<dim>{where}\\</>";
+                        lines.Add(Directory.Exists(path) ? $"  {prefix}<dir>{name}</>" : $"  {prefix}{name}");
 
-                        if (matchCount % 30 == 0)
-                        {
-                            string partial = sb.ToString();
-                            sb.Clear();
-                            MainThread.BeginInvokeOnMainThread(() => Output.Text += partial);
-                        }
+                        if (lines.Count >= 30) Flush();
                     }
                 }, token);
 
-                if (token.IsCancellationRequested) return;
+                if (lines.Count > 0) lines.Add("");
+                Flush();
 
-                sb.AppendLine("________________________________________________");
-                sb.AppendLine(matchCount > 0 ? $" ✅ Search complete. Found {matchCount} matches." : $" ⚠️ No files matching '{query}' were found.");
+                if (token.IsCancellationRequested)
+                {
+                    output.WriteLines($"<warn>Search stopped.</> Found {Plural(matchCount, "result")} before stopping.");
+                    return;
+                }
 
-                MainThread.BeginInvokeOnMainThread(() => {
-                    Output.Text += sb.ToString();
-                    Output.CursorPosition = Output.Text.Length;
-                });
+                output.WriteLines(matchCount > 0
+                    ? $"<ok>Search complete. Found {Plural(matchCount, "result")}.</>"
+                    : $"<warn>Nothing called '{query}' was found in this folder or the folders inside it.</>");
             }
-            catch (OperationCanceledException) { /* Do nothing, we expected this */ }
-            catch (Exception ex) { MainThread.BeginInvokeOnMainThread(() => Output.Text += $"  ❌ Search Error: {ex.Message}\n"); }
-        }
-
-
-
-
-        private void ConsoleOutput(string text, Editor editorput)
-        {
-            if (editorput == null) return;
-            editorput.Text += text + Environment.NewLine;
-            editorput.CursorPosition = editorput.Text.Length;
+            catch (OperationCanceledException)
+            {
+                Flush();
+                output.WriteLines("<warn>Search stopped.</>");
+            }
+            catch (Exception ex)
+            {
+                output.WriteLines($"<err>The search ran into a problem.</> {ex.Message}");
+            }
         }
     }
 }
-
-   

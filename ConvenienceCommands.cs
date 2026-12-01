@@ -1,142 +1,98 @@
 ﻿using CLISimplified.Classes;
-using CLISimplified.Pages;
-using System.Net.Http;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 
 namespace CLISimplified
 {
-    
-   public class ConvenienceCommands
+    public class ConvenienceCommands
     {
-     Helper helper=new Helper();
-     private readonly HttpClient _httpClient = new HttpClient();
+        private readonly Helper helper;
+        private readonly Func<int> _scrollSpeed;
+        private static readonly HttpClient _httpClient = new HttpClient();
 
-        int ScrollSpeed = 8;//>CLiInterface.StaticScrollSpeed;
+        private int ScrollSpeed => _scrollSpeed();
 
-
-        public async Task Help(Editor editor)
+        /// <param name="helper">The page's shared Helper, so all output goes through one typewriter queue.</param>
+        /// <param name="scrollSpeed">Reads the current slider value.</param>
+        public ConvenienceCommands(Helper helper, Func<int> scrollSpeed)
         {
-           await helper.Output("Available commands:\n" +
-                 "  goto [path]            - Change directory\n" +
-                 "  ls                     - List files and folders\n" +
-                 "  createfolder [name]    - Create a new folder\n" +
-                 "  delete [name]          - Delete a file or folder\n" +
-                 "  clear                  - Clear the console output\n" +
-                 "  what-can-i-do/ help         - Show this help message\n" +
-                 "  exit                   - Close the application\n" +
-                 "  copypath/copy          - Copies the current path\n" +
-                 "  history                - Shows the command history\n" +
-                 "  weather [city]         - Shows the current weather for a city (or current location if no city is provided)\n" +
-                 "  showpath               - Shows the current path",
-                 "..."
-                 , ScrollSpeed, editor);}
-
-
-
-
-
-
-
-        private readonly string[] _tips = new[]
-   {
-        "Type 'back' to go up one folder. It's like the back button in your browser!",
-        "Lost? Look at the top of the screen to see exactly where you are.",
-        "You can type 'weather London' to see the forecast for a specific city.",
-        "The 'list' command shows you everything in your current folder.",
-        "Type 'storage' to see a visual bar of how full your hard drive is.",
-        "Need to find a file? 'search' looks through every subfolder for you.",
-        "Type 'clear' if the screen gets too crowded. It's like a fresh sheet of paper.",
-        "You can type 'time' to get the current date and time.",
-        "If a search is taking too long, just type 'stop' to cancel it.",
-        "The 'open' command works with folder names. Example: 'open Documents'.",
-        "Don't fear the terminal! If you're stuck, just type 'help'."
-    };
-
-        public string GetRandomTip()
-        {
-            var random = new Random();
-            int index = random.Next(_tips.Length);
-            return _tips[index];
+            this.helper = helper;
+            _scrollSpeed = scrollSpeed;
         }
 
+        private readonly string[] _tips = new[]
+        {
+            "Type 'back' to go up one folder. It's like the back button in your browser!",
+            "Lost? Look at the top of the screen to see exactly where you are. You can click any folder name there to jump back to it.",
+            "Press the Up arrow key to bring back a command you typed before.",
+            "Start typing a name and press Tab, and I'll finish it for you. Or just click a suggestion.",
+            "Made a mistake? Click 'Undo' on the left to take back your last rename, new folder or delete.",
+            "Deleted things go to the Recycle Bin, so you can always get them back.",
+            "Turn on 'Show the real command' on the left to learn the real PowerShell commands as you go.",
+            "You can type 'weather London' to see the forecast for a specific city.",
+            "Type 'storage' to see how full your hard drive is.",
+            "Need to find a file? 'search' looks through every folder inside this one too.",
+            "Type 'clear' if the screen gets too crowded. It's like a fresh sheet of paper.",
+            "If a search is taking too long, click the Stop button.",
+            "'open' works for folders AND files. Example: 'open Documents' or 'open report.pdf'.",
+            "Want to know more about a command? Type 'help' and its name, e.g. 'help rename'.",
+            "Don't fear the terminal! If you're stuck, just type 'help'."
+        };
 
+        public string GetRandomTip() => _tips[Random.Shared.Next(_tips.Length)];
 
-
-
-        public async Task GetWeather(string city, Editor Output)
+        public async Task GetWeather(string city, OutputConsole Output)
         {
             try
             {
-                // Using wttr.in (a free CLI-friendly weather service)
-                // format=3 gives a nice single line with emoji
+                // wttr.in is a free weather service. This format gives plain text without emoji:
+                // "London: Partly cloudy, +12°C (feels like +10°C)"
+                const string format = "?format=%25l:+%25C,+%25t+(feels+like+%25f)";
                 string url = string.IsNullOrWhiteSpace(city)
-                    ? "https://wttr.in?format=3"
-                    : $"https://wttr.in/{city}?format=3";
+                    ? "https://wttr.in/" + format
+                    : $"https://wttr.in/{Uri.EscapeDataString(city.Trim())}{format}";
 
                 string weatherReport = await _httpClient.GetStringAsync(url);
-
-                MainThread.BeginInvokeOnMainThread(async () => {
-                  await  helper.Output("⛅ WEATHER REPORT:", weatherReport.Trim(), ScrollSpeed, Output);
-                 
-                    Output.CursorPosition = Output.Text.Length;
-                });
+                await helper.Output("WEATHER", weatherReport.Trim(), ScrollSpeed, Output);
             }
             catch
             {
-                MainThread.BeginInvokeOnMainThread(() => {
-                    Output.Text += "  ❌ Could not retrieve weather. Check your internet connection.\n";
-                });
+                await helper.Output("ERROR", "Could not retrieve weather. Check your internet connection.", ScrollSpeed, Output);
             }
         }
 
-
-        public void ClearConsole(Editor ConsoleOutput)
+        public void ClearConsole(OutputConsole ConsoleOutput)
         {
-            ConsoleOutput.Text = "";
+            ConsoleOutput.Clear();
         }
 
-
-        public async Task CopyCurrentDir(string currentPath,Editor editor)
+        public async Task CopyCurrentDir(string currentPath, OutputConsole editor)
         {
-            await Clipboard.SetTextAsync($"{currentPath}");
-            await helper.Output("Current Directory copied", "...", ScrollSpeed, editor);
+            await Clipboard.SetTextAsync(currentPath);
+            await helper.Output("COPIED", $"{currentPath}\n You can now paste this location anywhere.", ScrollSpeed, editor);
         }
 
+        public Task ShowDir(string currentPath, OutputConsole editor) =>
+            helper.Output("Current path", currentPath, ScrollSpeed, editor);
 
-
-        public async Task ShowDir(string currentPath,Editor editor)
+        public async Task ShowHistory(List<string> commandHistory, OutputConsole editor)
         {
-            await helper.Output($"{currentPath}", "...", ScrollSpeed, editor);
-        }
-
-
-
-        public async Task ShowHistory(List<string> commandHistory, Editor editor)
-        {
-            if (commandHistory == null || !commandHistory.Any())
+            if (commandHistory == null || commandHistory.Count == 0)
             {
-                await helper.Output("No command history yet.", "...", ScrollSpeed, editor);
+                await helper.Output("History", "No command history yet.", ScrollSpeed, editor);
                 return;
             }
 
-            StringBuilder sb = new StringBuilder("Command History:\n");
+            var sb = new StringBuilder();
             for (int i = 0; i < commandHistory.Count; i++)
             {
-                sb.AppendLine($"  {i + 1}: {commandHistory[i]}");
+                sb.AppendLine($"<dim>{i + 1,3}</>  <cmd>{commandHistory[i]}</>");
             }
 
-            await helper.Output(sb.ToString().TrimEnd(), "...", ScrollSpeed, editor);
+            await helper.Output("Command history", sb.ToString().TrimEnd(), ScrollSpeed, editor);
         }
-
-
 
         public void Exit()
         {
-
             Application.Current?.Quit();
         }
     }

@@ -1,304 +1,571 @@
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-
-
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Maui.ApplicationModel;
-using CLISimplified.Classes;
-using System.Collections.ObjectModel;
+﻿using CLISimplified.Classes;
 
 namespace CLISimplified.Pages;
 
+/// <summary>
+/// The main screen. UI wiring lives here; the commands themselves are defined in CLiInterface.Commands.cs.
+/// </summary>
 public partial class CLiInterface : ContentPage
 {
     // Start in My Documents by default
     string currentPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
-    private ConvenienceCommands CnvCommands = new ConvenienceCommands();
-    private FileFolderOperations FileFolderOperations = new FileFolderOperations();
+    private readonly ConvenienceCommands CnvCommands;
+    private readonly FileFolderOperations FileFolderOperations = new FileFolderOperations();
     public Helper Helper = new Helper();
-    private PowerShellCommands PowerShellCommands = new PowerShellCommands();
+    private readonly PowerShellCommands PowerShellCommands = new PowerShellCommands();
+    private readonly CommandRegistry Registry = new CommandRegistry();
+    private readonly UndoManager Undo = new UndoManager();
+    private readonly InputAssist Assist;
 
-    public ObservableCollection<string> Commands { get; set; } = new ObservableCollection<string>{  "list", "search", "filter","history","clear","desktop","downloads","documents","back","info","showpath","weather","tip","copy" };
-    private static List<string> commandHistory = new List<string>();
+    /// <summary>The coloured results area.</summary>
+    private readonly OutputConsole ConsoleOutput;
 
-    CancellationTokenSource  _cts;
+    // Command history (↑ / ↓)
+    private readonly List<string> commandHistory = new List<string>();
+    private int _historyIndex;
+    private string _draftBeforeHistory = "";
 
-    private Dictionary<string, Func<string, Task>> _commandRegistry = new();
+    // Long-running work (search, PowerShell) shares this so Stop can cancel it.
+    private CancellationTokenSource? _cts;
+    private int _busyCount;
+    private int _stoppableCount;
 
-    public int StaticScrollSpeed; // Default scroll speed for typewriter effect (lower is faster)
+    /// <summary>Text speed level: 0 instant, 1 fast, 2 normal, 3 slow.</summary>
+    public int StaticScrollSpeed = 1;
+    private bool _learnMode;
 
-    private IDispatcherTimer _cpuTimer;
+    // Suggestions under the input box
+    private List<Suggestion> _suggestions = new();
+    private int _suggestionIndex;
+    private bool _keepSuggestions;
 
+    private IDispatcherTimer? _cpuTimer;
+
+    // Same palette as the Resources in CLiInterface.xaml
+    private static readonly Color PrimaryText = Color.FromArgb("#D4D4D4");
+    private static readonly Color MutedColor = Color.FromArgb("#8B8B8B");
+    private static readonly Color FaintColor = Color.FromArgb("#5F5F5F");
+    private static readonly Color AccentColor = Color.FromArgb("#4A88F7");
+    private static readonly Color HoverColor = Color.FromArgb("#2A2A2A");
+    private static readonly Color TokenColor = Color.FromArgb("#252525");
 
     public CLiInterface()
     {
         InitializeComponent();
+        ConsoleOutput = new OutputConsole(ConsoleScroll, ConsoleLines);
+        CnvCommands = new ConvenienceCommands(Helper, () => StaticScrollSpeed);
+        RegisterCommands();
+        Assist = new InputAssist(Registry);
+
+        StaticScrollSpeed = Math.Clamp(LoadSetting("TextSpeed", 1), 0, Helper.SpeedNames.Length - 1);
+        SpeedPicker.SelectedIndex = StaticScrollSpeed;
+        _learnMode = LoadSetting("LearnMode", false);
+        LearnSwitch.IsChecked = _learnMode;
+
+        BuildQuickActions();
+        Undo.Changed += UpdateUndoUI;
+        UpdateUndoUI();
         UpdateUI();
-        this.BindingContext = this;
-        _= Helper.Output("WELCOME", $"Ready to manage your files. Type 'help' to start. \n{currentPath}", StaticScrollSpeed, ConsoleOutput); 
-        _cts = new CancellationTokenSource();
-        InitializeCommands();
-       
-     
-        StaticScrollSpeed = (int)ScrollSpeedSlider.Value;
-
-        UpdateStorageProgress(currentPath);
         StartCpuMonitoring();
+
+#if WINDOWS
+        CommandEntry.HandlerChanged += HookKeyboard;
+        HookKeyboard(null, EventArgs.Empty);
+#endif
+
+        _ = Helper.Output("WELCOME",
+            "Hi! I help you find, open and organise your files.\n" +
+            "Click an action on the left, or type what you want to do below and press Enter.\n" +
+            "<dim>Not sure where to start? Type</> <cmd>help</>",
+            StaticScrollSpeed, ConsoleOutput);
     }
 
- 
-
-    private void InitializeCommands()
+    protected override void OnAppearing()
     {
-        _commandRegistry = new Dictionary<string, Func<string, Task>>
-    {
-        // Convenience commands
-        { "help",          async (args) => await CnvCommands.Help(ConsoleOutput) },
-        { "what-can-i-do", async (args) => await CnvCommands.Help(ConsoleOutput) },
-
-        { "history",       async (args) => await CnvCommands.ShowHistory(commandHistory, ConsoleOutput) },
-        { "clear",         async (args) => ConsoleOutput.Text = "" },
-        { "info",          async (args) => await GetSystemInfo() },
-        { "showpath",      async (args) => await CnvCommands.ShowDir(currentPath, ConsoleOutput) },
-        { "copypath",      async (args) => await CnvCommands.CopyCurrentDir(currentPath, ConsoleOutput) },
-        { "copy",          async (args) => await CnvCommands.CopyCurrentDir(currentPath, ConsoleOutput) },
-        { "weather",       async (args) => await CnvCommands.GetWeather(args, ConsoleOutput) },
-        { "tip",           async (args) => await Helper.Output("TIP: ", CnvCommands.GetRandomTip(), StaticScrollSpeed, ConsoleOutput) },
-        { "exit",        async (args) => await HandleExit()  },
-        { "close",        async (args) => await HandleExit()  },
-            
-
-
-        // Navigation
-        { "desktop",       async (args) => await JumpToFolder(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "You are now on your Desktop.") },
-        { "downloads",     async (args) => await JumpToFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"), "You are now in your Downloads folder.") },
-        { "documents",     async (args) => await JumpToFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents"), "You are now in your Documents folder.") },
-
-        { "back",          async (args) => await HandleMoveUp(args) },
-        { "moveup",        async (args) => await HandleMoveUp(args) },
-        { "open",          async (args) => await HandleGoTo(args) },
-        { "goto",          async (args) => await HandleGoTo(args) },
-
-        // File operations
-        { "list",          async (args) => { await HandleList(args); } },
-        { "ls",            async (args) => { await HandleList(args); } },
-        { "new",           async (args) => FileFolderOperations.CreateFolder(args, ConsoleOutput, currentPath) },
-        { "createfolder",  async (args) => FileFolderOperations.CreateFolder(args, ConsoleOutput, currentPath) },
-        { "rename",        async (args) => await HandleRename(args) },
-        { "run",           async (args) => await HandleRun(args) },
-        { "openfile",      async (args) => await HandleRun(args) },
-        { "filter",        async (args) => await HandleFilter(args) },
-        
-        // Search
-        { "search",        async (args) => await HandleSearch(args) },
-        { "find",          async (args) => await HandleSearch(args) },
-       
-    };
+        base.OnAppearing();
+        // Start with the cursor in the command box, ready to type. Windows assigns initial focus
+        // itself after the page appears, so wait for that to finish and then take focus.
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), () => CommandEntry.Focus());
     }
 
-    private async void OnCommandEntered(object sender, EventArgs e)
+    #region Running commands
+    private async void OnCommandEntered(object? sender, EventArgs e)
     {
         string input = CommandEntry.Text?.Trim() ?? "";
-      
         if (string.IsNullOrWhiteSpace(input)) return;
-       
+
         CommandEntry.Text = "";
-        commandHistory.Add(input);
+        HideHint();
+        await ExecuteAsync(input);
+    }
+
+    private async Task ExecuteAsync(string input)
+    {
+        if (commandHistory.Count == 0 || commandHistory[^1] != input)
+            commandHistory.Add(input);
+        _historyIndex = commandHistory.Count;
+
+        // Show what was run, like a real terminal.
+        await Helper.Echo(input, ConsoleOutput);
 
         string[] parts = input.Split(' ', 2);
-        string command = parts[0].ToLower();
-        string args = parts.Length > 1 ? parts[1] : "";
+        string word = parts[0];
+        string args = parts.Length > 1 ? parts[1].Trim() : "";
 
-       
-        if (_commandRegistry.TryGetValue(command, out var commandAction))
+        if (!Registry.TryGet(word, out var command))
         {
-            try
-            {
-                await commandAction(args);
-            }
-            catch (Exception ex)
-            {
-                await Helper.Output("ERROR", $"Failed to execute '{command}': {ex.Message}", StaticScrollSpeed, ConsoleOutput);
-            }
-        }
-        else
-        {       
-            var entireOutput = new System.Text.StringBuilder();
-
-            // 2. Accumulate the lines quietly in the background
-            var progress = new Progress<string>(line =>
-            {
-                entireOutput.Append(line);
-            });
-
-            try
-            {
-                
-                ConsoleOutput.Text = "Running external command...";
-                await  Task.Delay(500); 
-
-             
-               
-            
-                await PowerShellCommands.RunPowerShellCommand(input, progress, ConsoleOutput, currentPath);
-
-
-                ConsoleOutput.Text = "";
-                await Helper.Output("POWERSHELL OUTPUT", entireOutput.ToString(), StaticScrollSpeed, ConsoleOutput);
-            }
-            catch (Exception ex)
-            {
-                await Helper.Output("ERROR", ex.Message + Environment.NewLine+"try typing 'help'", StaticScrollSpeed, ConsoleOutput);
-            }
-        }
-    }
-
-   
-
-
-
-   
-
-
-    private void OnQuickCommand(object sender, TappedEventArgs e)
-    {
-        if (e.Parameter is string cmd)
-            CommandEntry.Text = cmd;
-    }
-    private void UpdateUI()
-    {
-        pastEntries.Text = $" 📍 {currentPath}";
-    }
-
-
-private async Task GetSystemInfo()
-{
-    try
-    {
-        var sb = new System.Text.StringBuilder();
-
-        // 1. OS & Environment Info
-        sb.AppendLine($"OS: {Environment.OSVersion} ({(Environment.Is64BitOperatingSystem ? "64-bit" : "32-bit")})");
-        sb.AppendLine($"Machine Name: {Environment.MachineName}");
-        sb.AppendLine($"User: {Environment.UserName}");
-
-        // 2. CPU Specs
-        sb.AppendLine($"Processor: {Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER")}");
-        sb.AppendLine($"Cores: {Environment.ProcessorCount} logical threads");
-
-        // 3. Memory (RAM) Tracking
-        using (var process = Process.GetCurrentProcess())
-        {
-            // WorkingSet64 is the physical RAM currently allocated to your app
-            double appRamMB = process.WorkingSet64 / 1024.0 / 1024.0;
-            sb.AppendLine($"App RAM Usage: {appRamMB:F2} MB");
-        }
-
-        // Total System RAM (Requires a quick pinvoke or OS check, here is a clean cross-platform way for total allocated)
-        long totalAllocatedBytes = GC.GetTotalMemory(false);
-        sb.AppendLine($"Managed Heap Memory: {totalAllocatedBytes / 1024.0 / 1024.0:F2} MB");
-
-        // 4. Storage Info (Cleaned up from before)
-        string targetPath = string.IsNullOrWhiteSpace(currentPath) ? "C:\\" : currentPath;
-        string root = Path.GetPathRoot(targetPath) ?? "C:\\";
-        var drive = new DriveInfo(root);
-
-        if (drive.IsReady)
-        {
-            double freeGB = drive.AvailableFreeSpace / 1024.0 / 1024.0 / 1024.0;
-            double totalGB = drive.TotalSize / 1024.0 / 1024.0 / 1024.0;
-            sb.AppendLine($"Drive {drive.Name} ({drive.DriveFormat}): {freeGB:F2} GB free of {totalGB:F2} GB");
-        }
-        else
-        {
-            sb.AppendLine($"Drive {root}: Not Ready");
-        }
-
-        // 5. Uptime & Time
-        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
-        sb.AppendLine($"System Uptime: {uptime.Days}d {uptime.Hours}h {uptime.Minutes}m");
-        sb.AppendLine($"Time: {DateTime.Now:F}");
-
-        await Helper.Output("SYSTEM INFO", sb.ToString(), StaticScrollSpeed, ConsoleOutput);
-    }
-    catch (Exception ex)
-    {
-        await Helper.Output("ERROR", $"Could not gather comprehensive system info: {ex.Message}", StaticScrollSpeed, ConsoleOutput);
-    }
-}
-
-
-   async Task GoToPath(string path)
-    {
-        string[] parts = path.Split(' ', 2);
-        string args = parts.Length > 1 ? parts[1] : "";
-
-        if (string.IsNullOrWhiteSpace(args))
-        {
-           await Helper.Output("ERROR", "Please specify a folder name.\n Usage: open or goto [folder_name] (e.g., open Documents)", StaticScrollSpeed, ConsoleOutput);   
+            await ExplainUnknown(input, word, args);
             return;
         }
 
-        string fullPath = Path.IsPathRooted(args) ? args : Path.Combine(currentPath, args);
-        if (Directory.Exists(fullPath)) 
+        // Missing information? Ask for it instead of showing an error.
+        if (command.NeedsArg && string.IsNullOrEmpty(args))
         {
-            currentPath = fullPath;
-            UpdateUI();
-            await Helper.Output("DIRECTORY CHANGED", $"Successfully moved to {Path.GetFileName(currentPath)}", StaticScrollSpeed, ConsoleOutput);
+            PrepareCommand(command);
+            return;
         }
-        else
+
+        BeginBusy(command.CanBeStopped);
+        try
         {
-            await Helper.Output("ERROR", $"Folder '{args}' could not be found.", StaticScrollSpeed, ConsoleOutput);
+            await command.Run(args);
         }
+        catch (Exception ex)
+        {
+            await Helper.Output("SOMETHING WENT WRONG", $"<err>I couldn't finish</> <cmd>{word}</>\n{ex.Message}", StaticScrollSpeed, ConsoleOutput);
+        }
+        finally
+        {
+            EndBusy(command.CanBeStopped);
+        }
+
+        if (_learnMode && command.PowerShell?.Invoke(args) is string ps)
+            await Helper.Note($"<dim>In PowerShell:</>  <ps>{ps}</>", StaticScrollSpeed, ConsoleOutput);
     }
 
-
-
-
-
-
-    // Sidebar Methods
-    #region
-    public void UpdateStorageProgress(string currentPath)
-  {
-    try
-    {     
-        string driveRoot = Path.GetPathRoot(currentPath);
-        var drive = new DriveInfo(driveRoot);
-
-        if (drive.IsReady)
-        {
-          
-            double totalSpace = drive.TotalSize;
-            double freeSpace = drive.AvailableFreeSpace;
-            double usedSpace = totalSpace - freeSpace;
-
-           
-            double progressValue = usedSpace / totalSpace;
-
-           
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                StorageBar.Progress = progressValue;
-                SidebarStorage.Text = $"{totalSpace / (1024.0 * 1024.0 * 1024.0):F1} GB";
-              
-            });
-        }
-    }
-    catch
+    /// <summary>Puts "command " in the box and tells the user what to type next.</summary>
+    private void PrepareCommand(AppCommand command)
     {
-        // Fallback if the drive isn't ready or accessible
-        MainThread.BeginInvokeOnMainThread(() =>
+        SetEntryText(command.Name + " ");
+        ShowHint(command.ArgPrompt ?? $"Type what you want to {command.Name}, then press Enter.");
+    }
+
+    private async Task ExplainUnknown(string input, string word, string args)
+    {
+        var guess = Registry.DidYouMean(word);
+        if (guess != null)
+        {
+            string corrected = string.IsNullOrEmpty(args) ? guess.Name : $"{guess.Name} {args}";
+            await Helper.Output("NOT RECOGNISED",
+                $"I don't know '{word}'. Did you mean <cmd>{guess.Name}</>? <dim>({guess.Summary})</>\n<dim>Choose the suggestion below to use it.</>",
+                StaticScrollSpeed, ConsoleOutput);
+            ShowSuggestions(new List<Suggestion> { new(corrected, corrected) });
+            return;
+        }
+
+        bool looksLikePowerShell = word.Contains('-') || word.StartsWith('$');
+        string message = $"I don't know how to '{word}' yet.\n<dim>Click an action on the left, or type</> <cmd>help</> <dim>to see everything I can do.</>";
+        var options = new List<Suggestion> { new("help", "help") };
+
+        if (looksLikePowerShell)
+        {
+            message += $"\n\n<dim>For experienced users: to run this as a PowerShell command, type</>  <cmd>powershell {input}</>";
+            options.Add(new Suggestion($"powershell {input}", $"powershell {input}"));
+        }
+
+        await Helper.Output("NOT RECOGNISED", message, StaticScrollSpeed, ConsoleOutput);
+        ShowSuggestions(options);
+    }
+    #endregion
+
+    #region Busy / stop
+    private CancellationToken BeginOperation()
+    {
+        if (_cts == null || _cts.IsCancellationRequested)
+            _cts = new CancellationTokenSource();
+        return _cts.Token;
+    }
+
+    private void BeginBusy(bool stoppable)
+    {
+        _busyCount++;
+        if (stoppable) _stoppableCount++;
+        UpdateStatus();
+    }
+
+    private void EndBusy(bool stoppable)
+    {
+        _busyCount--;
+        if (stoppable) _stoppableCount--;
+        UpdateStatus();
+    }
+
+    private void UpdateStatus()
+    {
+        bool busy = _busyCount > 0;
+        StatusLabel.Text = busy ? "Working..." : "Ready";
+        StatusLabel.TextColor = busy ? AccentColor : MutedColor;
+        StopButton.IsVisible = _stoppableCount > 0;
+    }
+
+    private async void OnStopClicked(object? sender, EventArgs e) => await HandleStop("");
+
+    private void OnClearClicked(object? sender, EventArgs e) => CnvCommands.ClearConsole(ConsoleOutput);
+    #endregion
+
+    #region Quick actions, hint and suggestions
+    private static readonly string[] QuickActionOrder =
+    {
+        "list", "open", "back", "search", "new", "rename", "delete", "desktop", "downloads", "documents", "storage", "help",
+    };
+
+    /// <summary>
+    /// One row per action: the plain-English label on the left, and the command you'd type
+    /// shown faintly on the right, so clicking also teaches the typed version.
+    /// </summary>
+    private void BuildQuickActions()
+    {
+        QuickActions.Children.Clear();
+
+        foreach (var name in QuickActionOrder)
+        {
+            if (!Registry.TryGet(name, out var command) || command.ButtonLabel == null) continue;
+
+            var row = new Grid
+            {
+                ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
+                Padding = new Thickness(10, 7),
+            };
+            row.Add(new Label { Text = command.ButtonLabel, FontSize = 14, TextColor = PrimaryText, VerticalOptions = LayoutOptions.Center });
+            row.Add(new Label { Text = command.Name, FontSize = 12, FontFamily = "Consolas", TextColor = FaintColor, VerticalOptions = LayoutOptions.Center }, 1);
+            ToolTipProperties.SetText(row, command.Summary);
+
+            MakeClickable(row, async () =>
+            {
+                if (command.NeedsArg) PrepareCommand(command);
+                else await ExecuteAsync(command.Name);
+            });
+            QuickActions.Add(row);
+        }
+    }
+
+    /// <summary>Tap handler plus a subtle background on hover.</summary>
+    private static void MakeClickable(View view, Func<Task> onTap, Color? normalBackground = null)
+    {
+        var normal = normalBackground ?? Colors.Transparent;
+        view.BackgroundColor = normal;
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) => await onTap();
+        view.GestureRecognizers.Add(tap);
+
+        var hover = new PointerGestureRecognizer();
+        hover.PointerEntered += (_, _) => view.BackgroundColor = HoverColor;
+        hover.PointerExited += (_, _) => view.BackgroundColor = normal;
+        view.GestureRecognizers.Add(hover);
+    }
+
+    private void ShowHint(string text)
+    {
+        HintLabel.Text = text;
+        HintLabel.IsVisible = true;
+    }
+
+    private void HideHint() => HintLabel.IsVisible = false;
+
+    private void OnCommandTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.NewTextValue)) HideHint();
+        if (_keepSuggestions) return; // cycling through suggestions with Tab
+
+        _suggestionIndex = 0;
+        ShowSuggestions(Assist.GetSuggestions(e.NewTextValue ?? "", currentPath));
+    }
+
+    private void ShowSuggestions(List<Suggestion> suggestions)
+    {
+        _suggestions = suggestions;
+        SuggestionsBar.Children.Clear();
+        // The row keeps its space even when empty, so the input box doesn't jump around.
+        if (suggestions.Count == 0) return;
+
+        SuggestionsBar.Children.Add(new Label { Text = "Suggestions", FontSize = 12, TextColor = FaintColor, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 4, 0) });
+        foreach (var suggestion in suggestions)
+        {
+            var token = new Label
+            {
+                Text = suggestion.Label,
+                FontSize = 13,
+                FontFamily = "Consolas",
+                TextColor = PrimaryText,
+                Padding = new Thickness(8, 4),
+                VerticalOptions = LayoutOptions.Center,
+            };
+            MakeClickable(token, () => { ApplySuggestion(suggestion, keepList: false); return Task.CompletedTask; }, TokenColor);
+            SuggestionsBar.Children.Add(token);
+        }
+    }
+
+    private void ApplySuggestion(Suggestion suggestion, bool keepList)
+    {
+        _keepSuggestions = keepList;
+        SetEntryText(suggestion.FillText);
+        _keepSuggestions = false;
+    }
+
+    /// <summary>Tab: use the suggestion. With several, each Tab moves to the next one.</summary>
+    private void AcceptSuggestion()
+    {
+        if (_suggestions.Count == 0) return;
+        if (_suggestions.Count == 1)
+        {
+            ApplySuggestion(_suggestions[0], keepList: false);
+            return;
+        }
+        var suggestion = _suggestions[_suggestionIndex % _suggestions.Count];
+        _suggestionIndex++;
+        ApplySuggestion(suggestion, keepList: true);
+    }
+
+    private void SetEntryText(string text)
+    {
+        CommandEntry.Text = text;
+        CommandEntry.Focus();
+        CommandEntry.CursorPosition = text.Length;
+    }
+    #endregion
+
+    #region Keyboard: ↑ ↓ history, Tab completion, Esc
+    private void ShowPreviousCommand()
+    {
+        if (commandHistory.Count == 0) return;
+        if (_historyIndex >= commandHistory.Count) _draftBeforeHistory = CommandEntry.Text ?? "";
+        if (_historyIndex > 0) _historyIndex--;
+        SetEntryText(commandHistory[_historyIndex]);
+    }
+
+    private void ShowNextCommand()
+    {
+        if (_historyIndex >= commandHistory.Count) return;
+        _historyIndex++;
+        SetEntryText(_historyIndex == commandHistory.Count ? _draftBeforeHistory : commandHistory[_historyIndex]);
+    }
+
+#if WINDOWS
+
+    private void HookKeyboard(object? sender, EventArgs e)
+    {
+        if (CommandEntry.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.TextBox textBox)
+        {
+            textBox.PreviewKeyDown -= OnEntryKeyDown;
+            textBox.PreviewKeyDown += OnEntryKeyDown;
+            // Put the cursor in the command box once Windows has actually created it.
+            textBox.Loaded += (_, _) => textBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+        }
+    }
+
+    private void OnEntryKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Windows.System.VirtualKey.Up:
+                ShowPreviousCommand();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Down:
+                ShowNextCommand();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Tab:
+                AcceptSuggestion();
+                e.Handled = true;
+                break;
+            case Windows.System.VirtualKey.Escape:
+                CommandEntry.Text = "";
+                e.Handled = true;
+                break;
+        }
+    }
+#endif
+    #endregion
+
+    #region Where am I (header) and undo
+    /// <summary>Refreshes everything that depends on the current folder.</summary>
+    private void UpdateUI()
+    {
+        FolderTitle.Text = DisplayName(currentPath);
+        BuildBreadcrumb();
+        UpdateStorageProgress(currentPath);
+        RefreshFolder();
+    }
+
+    /// <summary>Call after anything in the current folder changes.</summary>
+    private void RefreshFolder()
+    {
+        Assist.Invalidate();
+        UpdateFolderStats();
+    }
+
+    private static string DisplayName(string path)
+    {
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        return string.IsNullOrEmpty(name) ? path : name;
+    }
+
+    private void BuildBreadcrumb()
+    {
+        Breadcrumb.Children.Clear();
+
+        var segments = new List<(string Label, string Path)>();
+        for (var dir = new DirectoryInfo(currentPath); dir != null; dir = dir.Parent)
+            segments.Insert(0, (dir.Parent == null ? dir.FullName.TrimEnd('\\', '/') : dir.Name, dir.FullName));
+
+        for (int i = 0; i < segments.Count; i++)
+        {
+            if (i > 0)
+                Breadcrumb.Children.Add(new Label { Text = "\\", FontSize = 13, TextColor = FaintColor, VerticalOptions = LayoutOptions.Center });
+
+            var (label, path) = segments[i];
+            bool isCurrent = i == segments.Count - 1;
+            var segment = new Label
+            {
+                Text = label,
+                FontSize = 13,
+                TextColor = isCurrent ? PrimaryText : MutedColor,
+                VerticalOptions = LayoutOptions.Center,
+            };
+
+            if (!isCurrent)
+            {
+                // Earlier folders are clickable: hover brightens them like a link.
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += async (_, _) => await ExecuteAsync($"open {path}");
+                segment.GestureRecognizers.Add(tap);
+                var hover = new PointerGestureRecognizer();
+                hover.PointerEntered += (_, _) => { segment.TextColor = AccentColor; segment.TextDecorations = TextDecorations.Underline; };
+                hover.PointerExited += (_, _) => { segment.TextColor = MutedColor; segment.TextDecorations = TextDecorations.None; };
+                segment.GestureRecognizers.Add(hover);
+                ToolTipProperties.SetText(segment, $"Go back to {label}");
+            }
+            Breadcrumb.Children.Add(segment);
+        }
+    }
+
+    private void UpdateUndoUI()
+    {
+        UndoLabel.TextColor = Undo.CanUndo ? PrimaryText : FaintColor;
+        UndoDescription.TextColor = Undo.CanUndo ? MutedColor : FaintColor;
+        UndoDescription.Text = Undo.NextDescription is string description
+            ? $"You {description}."
+            : "Nothing to undo yet.";
+    }
+
+    private async void OnUndoTapped(object? sender, TappedEventArgs e)
+    {
+        if (Undo.CanUndo) await ExecuteAsync("undo");
+    }
+
+    private void OnUndoPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (Undo.CanUndo) UndoRow.BackgroundColor = HoverColor;
+    }
+
+    private void OnUndoPointerExited(object? sender, PointerEventArgs e) => UndoRow.BackgroundColor = Colors.Transparent;
+    #endregion
+
+    #region Settings
+    private void OnSpeedChanged(object? sender, EventArgs e)
+    {
+        if (SpeedPicker.SelectedIndex < 0) return;
+        StaticScrollSpeed = SpeedPicker.SelectedIndex;
+        SaveSetting("TextSpeed", StaticScrollSpeed);
+    }
+
+    private async void OnLearnToggled(object? sender, CheckedChangedEventArgs e)
+    {
+        if (_learnMode == e.Value) return;
+        _learnMode = e.Value;
+        SaveSetting("LearnMode", _learnMode);
+        await Helper.Note(_learnMode
+                ? "Learn mode is on. After each action I'll show you the real PowerShell command that does the same thing."
+                : "Learn mode is off.",
+            StaticScrollSpeed, ConsoleOutput);
+    }
+
+    private static T LoadSetting<T>(string key, T fallback)
+    {
+        try { return Preferences.Default.Get(key, fallback); }
+        catch { return fallback; }
+    }
+
+    private static void SaveSetting<T>(string key, T value)
+    {
+        try { Preferences.Default.Set(key, value); }
+        catch { /* settings just won't be remembered */ }
+    }
+    #endregion
+
+    #region Sidebar stats
+    /// <summary>Green when fine, amber when getting high, red when nearly maxed out.</summary>
+    private static Color LevelColor(double value, double warnAt, double badAt) =>
+        value >= badAt ? OutputConsole.Red : value >= warnAt ? OutputConsole.Amber : OutputConsole.Green;
+
+    public void UpdateStorageProgress(string path)
+    {
+        try
+        {
+            var drive = new DriveInfo(Path.GetPathRoot(path) ?? "C:\\");
+            if (drive.IsReady)
+            {
+                double total = drive.TotalSize;
+                double used = total - drive.AvailableFreeSpace;
+                StorageBar.Progress = used / total;
+                StorageBar.ProgressColor = LevelColor(used / total, warnAt: 0.85, badAt: 0.95);
+                SidebarStorage.Text = $"{used / total:P0} full";
+                ToolTipProperties.SetText(SidebarStorage, $"{Helper.FormatBytes(used)} used of {Helper.FormatBytes(total)}");
+            }
+        }
+        catch
         {
             StorageBar.Progress = 0;
-        });
+            SidebarStorage.Text = "--";
+        }
     }
-}
-   
+
+    /// <summary>Counts items in the current folder and the size of the files directly inside it.</summary>
+    private async void UpdateFolderStats()
+    {
+        string path = currentPath;
+        SidebarFolderCount.Text = "…";
+        SidebarFolderSize.Text = "…";
+        try
+        {
+            var (count, bytes) = await Task.Run(() =>
+            {
+                var options = new EnumerationOptions { IgnoreInaccessible = true };
+                int c = 0;
+                long b = 0;
+                foreach (var info in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
+                {
+                    c++;
+                    if (info is FileInfo fi) b += fi.Length;
+                }
+                return (c, b);
+            });
+
+            if (path != currentPath) return; // moved on while counting
+            SidebarFolderCount.Text = count.ToString("N0");
+            SidebarFolderSize.Text = Helper.FormatBytes(bytes);
+        }
+        catch
+        {
+            if (path != currentPath) return;
+            SidebarFolderCount.Text = "--";
+            SidebarFolderSize.Text = "--";
+        }
+    }
+
     public void StartCpuMonitoring()
     {
         _cpuTimer = Dispatcher.CreateTimer();
@@ -311,149 +578,12 @@ private async Task GetSystemInfo()
     {
         try
         {
-            double cpuUsage = CpuHelper.GetCpuUsage();
-
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                CpuBar.Progress = Math.Clamp(cpuUsage, 0.0, 1.0);
-                SidebarCpu.Text = $"{cpuUsage * 100:F1}%";
-            });
+            double cpuUsage = Math.Clamp(CpuHelper.GetCpuUsage(), 0.0, 1.0);
+            CpuBar.Progress = cpuUsage;
+            CpuBar.ProgressColor = LevelColor(cpuUsage, warnAt: 0.6, badAt: 0.85);
+            SidebarCpu.Text = $"{cpuUsage * 100:F0}%";
         }
         catch { }
     }
-
     #endregion
-
-
-    // ==========================================
-    // HELPER METHODS (Must live inside this class)
-    // ==========================================
-    #region
-    private async Task JumpToFolder(string targetPath, string successMessage)
-    {
-        currentPath = targetPath;
-        UpdateUI();
-        await Helper.Output("JUMPED", successMessage, StaticScrollSpeed, ConsoleOutput);
-    }
-
-    private async Task HandleMoveUp(string args)
-    {
-        FileFolderOperations.MoveUp(args, currentPath, ConsoleOutput);
-        var parent = Directory.GetParent(currentPath);
-        if (parent != null) currentPath = parent.FullName;
-        UpdateUI();
-    }
-
-    private async Task HandleGoTo(string args)
-    {
-        if (string.IsNullOrEmpty(args))
-        {
-            await Helper.Output("ERROR", "Where do you want to go? Usage: open [folder name]", StaticScrollSpeed, ConsoleOutput);
-            return;
-        }
-        await GoToPath(args);
-    }
-
-    private async Task HandleRename(string args)
-    {
-        if (string.IsNullOrEmpty(args))
-        {
-            await Helper.Output("ERROR", "Usage: rename [oldname] [newname]", StaticScrollSpeed, ConsoleOutput);
-        }
-        else
-        {
-            FileFolderOperations.RenameItem(args, currentPath, ConsoleOutput);
-        }
-    }
-
-    private async Task HandleRun(string args)
-    {
-        if (string.IsNullOrEmpty(args))
-        {
-             await Helper.Output("ERROR", "Which file should I run?", StaticScrollSpeed, ConsoleOutput);
-        }
-        else
-        {
-            FileFolderOperations.OpenFile(args, currentPath, ConsoleOutput);
-        }
-    }
-
-    private async Task HandleFilter(string args)
-    {
-        if (string.IsNullOrEmpty(args))
-        {
-            await Helper.Output("ERROR", "Please specify an extension.\nUsage: filter [extension] (e.g., filter pdf)", StaticScrollSpeed, ConsoleOutput);
-        }
-        else
-        {
-           await Helper.Output("FILTERING", $"Showing only '{args}' files...", StaticScrollSpeed, ConsoleOutput);
-            await Task.Delay(1);
-            await FileFolderOperations.FilterFiles(args, currentPath, ConsoleOutput);
-        }
-    }
-
-    private async Task HandleList(string args)
-    {
-        await Helper.Output("FOLDER CONTENTS", $"Location: {Path.GetFileName(currentPath)}", StaticScrollSpeed, ConsoleOutput);
-        await Task.Delay(1);
-        await FileFolderOperations.ListFiles(currentPath, ConsoleOutput);
-    }
-
-    private async Task HandleSearch(string args)
-    {
-        if (string.IsNullOrEmpty(args))
-        {
-            await Helper.Output("ERROR", "What should I look for?\n Usage: search [name]", StaticScrollSpeed, ConsoleOutput);
-            return;
-        }
-
-        if (Path.GetPathRoot(currentPath) == currentPath)
-        {
-            await Helper.Output("SYSTEM", "⚠️ You are at the Root. Searching the ENTIRE drive will take some time...", StaticScrollSpeed, ConsoleOutput);
-        }
-
-        await Helper.Output("GLOBAL SEARCH", $"Searching for '{args}'...", StaticScrollSpeed, ConsoleOutput);
-        await FileFolderOperations.GlobalSearch(args, currentPath, ConsoleOutput, _cts.Token);
-    }
-
-
-    private async Task HandleExit()
-    {
-        await Helper.Output("GOODBYE", "Exiting the application. Thanks for using CLISimplified!", StaticScrollSpeed, ConsoleOutput);
-        await Task.Delay(1000); //pause
-       
-        CnvCommands.Exit();
-    }
-
-
-
-    private void CollectionView_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-      
-        if (e.CurrentSelection != null && e.CurrentSelection.Count > 0)
-       {
-       
-        if (e.CurrentSelection[0] is string selectedCommand)
-        {
-            CommandEntry.Text = selectedCommand;
-                CommandsCollectionView.SelectedItem = null; // Clear selection 
-            }
-    }
-    }
-
-    
-
-    private void ScrollSpeedSlider_ValueChanged(object sender, ValueChangedEventArgs e)
-    {
-        StaticScrollSpeed = (int)Math.Round(e.NewValue);
-       // DisplayAlert("Scroll Speed Updated", $"Typewriter scroll speed set to {StaticScrollSpeed} ms per character.", "OK");
-    }
 }
-#endregion
-
-
-
-
-
-
-
